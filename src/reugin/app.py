@@ -10,8 +10,8 @@ from ._meta import VERSION
 from .errors import HTTPError
 from .request import ClientDisconnected, Request, read_body
 from .response import Response, error_page, to_response
-from .routes import Handler, Registry, Routes, check_handler, check_prefix
-from .routing import Router
+from .routes import WEBSOCKET, Handler, Registry, Routes, check_handler, check_prefix
+from .routing import Route, Router
 from .rpc import RPCFunction, call_rpc
 from .types import ASGIApp, LifespanHandler, Receive, Scope, Send
 from .websocket import WebSocket, WebSocketHandler
@@ -54,18 +54,21 @@ class Reugin(Registry):
 
     def route[H: Handler](self, path: str, methods: Iterable[str] = ("GET",)) -> Callable[[H], H]:
         methods = list(methods)
+        params = Route[object, object].compile(path).params
 
         def register(handler: H) -> H:
-            route = self.router.add_http(path, methods, handler)
-            check_handler(handler, route.params, f"{'/'.join(methods)} {path}")
+            check_handler(handler, params, f"{'/'.join(methods)} {path}")
+            self.router.add_http(path, methods, handler)
             return handler
 
         return register
 
     def websocket[W: WebSocketHandler](self, path: str) -> Callable[[W], W]:
+        params = Route[object, object].compile(path).params
+
         def register(handler: W) -> W:
-            route = self.router.add_websocket(path, handler)
-            check_handler(handler, route.params, f"WebSocket {path}")
+            check_handler(handler, params, f"WebSocket {path}", WEBSOCKET)
+            self.router.add_websocket(path, handler)
             return handler
 
         return register

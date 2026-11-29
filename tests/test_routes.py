@@ -10,7 +10,7 @@ def make_notes() -> Routes:
     notes = Routes(prefix="/notes")
     saved: list[str] = []
 
-    @notes.get("")
+    @notes.get("/")
     async def index(req: Request) -> h.Tag:
         return h.Document(h.ul(h.li(note) for note in saved), h.button("Add", onclick=add))
 
@@ -128,6 +128,39 @@ class RoutesCheckTest(unittest.TestCase):
             async def note(req: Request) -> str:
                 return ""
 
+    def test_handlers_have_to_take_the_request(self) -> None:
+        app, notes = Reugin(), Routes(prefix="/notes")
+        for registry in (app, notes):
+            with (
+                self.subTest(registry),
+                self.assertRaisesRegex(
+                    TypeError, r"take the request first, as in async def root\(req: reugin.Request\)"
+                ),
+            ):
+
+                @registry.get("/")
+                async def root() -> str:
+                    return ""
+
+            with (
+                self.subTest(registry),
+                self.assertRaisesRegex(TypeError, r"take the WebSocket first, .*\(ws: reugin.WebSocket, room\)"),
+            ):
+
+                @registry.websocket("/{room}")
+                async def live() -> None:
+                    pass
+
+        @app.get("/")  # the failed check above left nothing behind
+        async def fixed(req: Request) -> str:
+            return ""
+
+    def test_paths(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must start with /"):
+            Routes(prefix="/notes").get("new")
+        with self.assertRaisesRegex(ValueError, "must start with /"):
+            Reugin().get("new")
+
     def test_rpc_needs_an_app(self) -> None:
         notes = Routes()
 
@@ -188,3 +221,38 @@ class MountLifespanTest(unittest.IsolatedAsyncioTestCase):
         async with TestClient(app):
             pass
         self.assertEqual(order, ["app up", "admin up", "admin down", "app down"])
+
+
+class GroupPathTest(unittest.IsolatedAsyncioTestCase):
+    async def test_slash_is_the_prefix(self) -> None:
+        app, notes, root = Reugin(), Routes(prefix="/notes"), Routes()
+
+        @notes.get("/")
+        async def index(req: Request) -> str:
+            return "notes"
+
+        @notes.get("")
+        async def also_index(req: Request) -> str:  # "" means the same path
+            return ""
+
+        @notes.post("")
+        async def add(req: Request) -> str:
+            return "added"
+
+        @root.get("/")
+        async def home(req: Request) -> str:
+            return "home"
+
+        with self.assertRaisesRegex(ValueError, "GET /notes already has a handler"):
+            app.include(notes)
+
+        app, notes = Reugin(), Routes(prefix="/notes")
+        notes.get("/")(index)
+        notes.post("")(add)
+        app.include(notes)
+        app.include(root)
+        async with TestClient(app) as client:
+            self.assertEqual((await client.get("/notes")).text, "notes")
+            self.assertEqual((await client.post("/notes")).text, "added")
+            self.assertEqual((await client.get("/notes/")).status, 404)
+            self.assertEqual((await client.get("/")).text, "home")
