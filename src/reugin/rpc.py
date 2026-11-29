@@ -60,12 +60,13 @@ def takes_request(signature: inspect.Signature) -> bool:
 
 
 class RPCFunction[**P, R](JSObject):
-    """An async function registered with `@app.rpc`. Python code can still call it directly."""
+    """An async function registered with `@app.rpc` (or `@routes.rpc`). Python code can still call it directly."""
 
-    def __init__(self, fn: Callable[P, Awaitable[R]], app: Reugin) -> None:
+    def __init__(self, fn: Callable[P, Awaitable[R]]) -> None:
         self.fn = fn
         self.name = check_js_name(fn.__name__)
-        self.app = app
+        self.app: Reugin | None = None
+        """The app that serves it: set when it's registered on an app, or its Routes are included."""
         self.signature = inspect.signature(fn)
         self.takes_request = takes_request(self.signature)
 
@@ -74,6 +75,8 @@ class RPCFunction[**P, R](JSObject):
 
     @property
     def url(self) -> str:
+        if self.app is None:
+            raise RuntimeError(f"the RPC function {self.name!r} isn't served yet: include its Routes in an app")
         return f"{_context.root_path.get()}{self.app.rpc_path}/{self.name}"
 
     @override

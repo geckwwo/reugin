@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- `reugin.Routes`: a group of routes, WebSocket routes, RPC functions and startup or shutdown handlers with an optional prefix, added to an app with `app.include(group)`. For splitting an app across modules.
+- A mounted Reugin app's startup and shutdown handlers run with the main app's. They used to be skipped, because `mount()` only passed on requests and WebSocket connections.
+- `RPCFunction` no longer takes the app when it's created; `RPCFunction.app` is set when it's registered.
+
 ## 0.3.0
 
 A redesign. The connector stack is gone: routes, WebSocket routes, RPC functions and error pages live in one table on the app. UnjustPython and RPC now work together, so a page's handlers can call the server without hand-written JavaScript. Everything is typed (pyright strict; `py.typed` ships with the package), linted with ruff, and covered by tests. Nothing from 0.2 carries over unchanged; the list below is a map.

@@ -75,6 +75,38 @@ A handler gets a `Request` with `method`, `path`, `query`, `headers`, `cookies`,
 
 Responses can `set_cookie()` and `delete_cookie()`. Bodies over 256 KiB get a 413: see `Reugin(max_request_body=...)`.
 
+## Splitting an app
+
+Put each part's routes in a `reugin.Routes` group, usually one per module, and include them in the app:
+
+```py
+# tasks.py
+import reugin
+
+tasks = reugin.Routes(prefix="/tasks")
+
+
+@tasks.get("")
+async def list_tasks(req: reugin.Request):
+    return {"tasks": []}
+
+
+@tasks.get("/{id:int}")
+async def task(req: reugin.Request, id: int):
+    return {"id": id}
+```
+
+```py
+# main.py
+import reugin
+from tasks import tasks
+
+app = reugin.Reugin()
+app.include(tasks)
+```
+
+A group has the same decorators as an app: routes, `@websocket`, `@rpc`, `@on_startup`, `@on_shutdown` and `static()`. Error pages and `mount()` belong to the app. Included routes join the app's one table, so the most specific route wins across groups, and the app's error pages and `app.state` apply to them. RPC names are app-wide.
+
 ## Error pages
 
 Raise `HTTPError(status, detail)` from anywhere in a handler. Pages for an error status or an exception type are handlers too:
@@ -136,7 +168,7 @@ The connection is accepted on the first `recv()` or `send()`. Raising `HTTPError
 ## Also included
 
 - **Static files:** `app.static("/static", "static")`.
-- **Other ASGI apps:** `app.mount("/admin", other_app)` hands over everything under `/admin`.
+- **Other ASGI apps:** `app.mount("/admin", other_app)` hands over everything under `/admin`. A mounted Reugin app keeps its own error pages and state, and its startup and shutdown handlers run with the main app's.
 - **Startup and shutdown:** `@app.on_startup` and `@app.on_shutdown`, with `app.state` for what they set up (`req.app.state` in a handler).
 - **Tests:** `reugin.testing.TestClient` runs requests, WebSocket sessions and RPC calls without a server:
 
