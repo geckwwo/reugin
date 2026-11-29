@@ -86,7 +86,7 @@ import reugin
 tasks = reugin.Routes(prefix="/tasks")
 
 
-@tasks.get("")
+@tasks.get("/")  # served at /tasks
 async def list_tasks(req: reugin.Request):
     return {"tasks": []}
 
@@ -105,7 +105,7 @@ app = reugin.Reugin()
 app.include(tasks)
 ```
 
-A group has the same decorators as an app: routes, `@websocket`, `@rpc`, `@on_startup`, `@on_shutdown` and `static()`. Error pages and `mount()` belong to the app. Included routes join the app's one table, so the most specific route wins across groups, and the app's error pages and `app.state` apply to them. RPC names are app-wide.
+In a group, `"/"` is the prefix itself, without a trailing slash. A group has the same decorators as an app: routes, `@websocket`, `@rpc`, `@on_startup`, `@on_shutdown` and `static()`. Error pages and `mount()` belong to the app. Included routes join the app's one table, so the most specific route wins across groups, and the app's error pages and `app.state` apply to them. RPC names are app-wide.
 
 ## Error pages
 

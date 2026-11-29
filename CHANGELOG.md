@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- In a route group, `"/"` is the group's own path: with `Routes(prefix="/tasks")`, `@tasks.get("/")` serves `/tasks`. It used to serve `/tasks/`, so a link to `/tasks` got a 404.
+- A handler that doesn't take the request (or a WebSocket handler that doesn't take the WebSocket) fails with a message that says so and shows the signature to use, instead of "too many positional arguments".
+- A group path that doesn't start with `/` is refused. It used to be glued onto the prefix: `"new"` under `/tasks` served `/tasksnew`.
+- A handler that fails its check no longer leaves its route registered on the app.
+
 ## 0.3.1
 
 - `reugin.Routes`: a group of routes, WebSocket routes, RPC functions and startup or shutdown handlers with an optional prefix, added to an app with `app.include(group)`. For splitting an app across modules.

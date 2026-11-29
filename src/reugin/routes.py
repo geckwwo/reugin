@@ -31,17 +31,40 @@ type Handler = Callable[..., Awaitable[object]]
 """`async def handler(req: Request, **params) -> Response | Tag | str | dict | list`"""
 
 
-def check_handler(handler: Callable[..., object], params: Iterable[str], where: str) -> None:
-    """Fail at import, not on the first request, when a handler can't take its route's placeholders."""
+REQUEST = ("the request", "req: reugin.Request")
+WEBSOCKET = ("the WebSocket", "ws: reugin.WebSocket")
+
+
+def check_handler(
+    handler: Callable[..., object], params: Iterable[str], where: str, first: tuple[str, str] = REQUEST
+) -> None:
+    """Fail at import, not on the first request, when a handler can't take the request (or the
+    WebSocket) and its route's placeholders."""
     try:
         signature = inspect.signature(handler)
     except (TypeError, ValueError):
         return
+    params = list(params)
+    name = getattr(handler, "__qualname__", repr(handler))
+    try:
+        signature.bind_partial(None)
+    except TypeError:
+        what, parameter = first
+        example = f"async def {name.rpartition('.')[2]}({', '.join([parameter, *params])})"
+        raise TypeError(f"{name} can't handle {where}: it has to take {what} first, as in {example}") from None
     try:
         signature.bind(None, **dict.fromkeys(params))
     except TypeError as e:
-        name = getattr(handler, "__qualname__", repr(handler))
         raise TypeError(f"{name} can't handle {where}: {e}") from None
+
+
+def join_path(prefix: str, path: str) -> str:
+    """A group's path under its prefix. `"/"` and `""` are the prefix itself, so `@notes.get("/")` serves `/notes`."""
+    if path and not path.startswith("/"):
+        raise ValueError(f"route {path!r} must start with /")
+    if path in ("", "/"):
+        return prefix or "/"
+    return prefix + path
 
 
 def check_prefix(prefix: str, what: str) -> str:
@@ -96,7 +119,7 @@ class Registry(ABC):
 class Routes(Registry):
     """A group of routes, WebSocket routes, RPC functions and startup or shutdown handlers, for
     `app.include()`. Its prefix goes in front of every path: with `Routes(prefix="/notes")`,
-    `@notes.get("/{id:int}")` is served at `/notes/12` and `@notes.get("")` at `/notes`.
+    `@notes.get("/{id:int}")` is served at `/notes/12` and `@notes.get("/")` at `/notes`.
 
     Included routes join the app's one table, so the most specific route still wins across groups,
     and the app's error pages and `app.state` apply to them. RPC names stay app-wide, without the prefix.
@@ -112,7 +135,7 @@ class Routes(Registry):
 
     def route[H: Handler](self, path: str, methods: Iterable[str] = ("GET",)) -> Callable[[H], H]:
         methods = list(methods)
-        full = self.prefix + path
+        full = join_path(self.prefix, path)
 
         def register(handler: H) -> H:
             check_handler(handler, Route[object, object].compile(full).params, f"{'/'.join(methods)} {full}")
@@ -122,10 +145,10 @@ class Routes(Registry):
         return register
 
     def websocket[W: WebSocketHandler](self, path: str) -> Callable[[W], W]:
-        full = self.prefix + path
+        full = join_path(self.prefix, path)
 
         def register(handler: W) -> W:
-            check_handler(handler, Route[object, object].compile(full).params, f"WebSocket {full}")
+            check_handler(handler, Route[object, object].compile(full).params, f"WebSocket {full}", WEBSOCKET)
             self.websockets.append((full, handler))
             return handler
 
