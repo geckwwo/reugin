@@ -5,6 +5,7 @@ from .errors import HTTPError
 from .multipart import MultipartEntry
 from .request import Request
 from .response import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse, redirect
+from .routes import Routes
 from .rpc import RPCFunction
 from .static import StaticFiles
 from .unjustpython import JSFunction, jsdef
@@ -21,6 +22,7 @@ __all__ = [
     "Request",
     "Response",
     "Reugin",
+    "Routes",
     "StaticFiles",
     "StreamingResponse",
     "WebSocket",
