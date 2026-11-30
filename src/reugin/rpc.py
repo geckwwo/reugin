@@ -66,7 +66,8 @@ class RPCFunction[**P, R](JSObject):
         self.fn = fn
         self.name = check_js_name(fn.__name__)
         self.app: Reugin | None = None
-        """The app that serves it: set when it's registered on an app, or its Routes are included."""
+        """The first app that serves it: set when it's registered on an app, or its Routes are included.
+        Another app can serve it too, as when uvicorn's reloader imports the same module twice."""
         self.signature = inspect.signature(fn)
         self.takes_request = takes_request(self.signature)
 
@@ -75,9 +76,13 @@ class RPCFunction[**P, R](JSObject):
 
     @property
     def url(self) -> str:
-        if self.app is None:
+        """Where the browser calls it: through the app handling the current request if that app serves it,
+        or else through the first app that does."""
+        current = _context.app.get()
+        app = current if current is not None and current.rpcs.get(self.name) is self else self.app
+        if app is None:
             raise RuntimeError(f"the RPC function {self.name!r} isn't served yet: include its Routes in an app")
-        return f"{_context.root_path.get()}{self.app.rpc_path}/{self.name}"
+        return f"{_context.root_path.get()}{app.rpc_path}/{self.name}"
 
     @override
     def js_code(self) -> str:

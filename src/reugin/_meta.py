@@ -1,3 +1,3 @@
 """Package version, kept apart so pyproject.toml can read it without importing reugin."""
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
