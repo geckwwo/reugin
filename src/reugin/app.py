@@ -9,7 +9,7 @@ from . import _context
 from ._meta import VERSION
 from .errors import HTTPError
 from .request import ClientDisconnected, Request, read_body
-from .response import Response, error_page, to_response
+from .response import Response, error_page, redirect, to_response
 from .routes import WEBSOCKET, Handler, Registry, Routes, check_handler, check_prefix
 from .routing import Route, Router
 from .rpc import RPCFunction, call_rpc
@@ -79,13 +79,12 @@ class Reugin(Registry):
         return rpc
 
     def _add_rpc(self, rpc: RPCFunction[..., Any]) -> None:
-        if rpc.app is not None and rpc.app is not self:
-            raise ValueError(f"the RPC function {rpc.name!r} already belongs to another app")
         if rpc.name in self.rpcs:
             raise ValueError(f"an RPC function named {rpc.name!r} is already registered")
         if not self.rpcs:
             self.router.add_http(f"{self.rpc_path}/{{name}}", ["POST"], call_rpc)
-        rpc.app = self
+        if rpc.app is None:
+            rpc.app = self
         self.rpcs[rpc.name] = rpc
 
     def include(self, routes: Routes) -> None:
@@ -154,14 +153,16 @@ class Reugin(Registry):
                         rest = path[len(prefix) :]
                         await app({**scope, "root_path": root, "path": root + rest}, receive, send)
                         return
-                token = _context.root_path.set(scope.get("root_path", ""))
+                root_token = _context.root_path.set(scope.get("root_path", ""))
+                app_token = _context.app.set(self)
                 try:
                     if scope["type"] == "http":
                         await self._http(scope, path, receive, send)
                     else:
                         await self._websocket(scope, path, receive, send)
                 finally:
-                    _context.root_path.reset(token)
+                    _context.app.reset(app_token)
+                    _context.root_path.reset(root_token)
             case "lifespan":
                 await self._lifespan(receive, send)
             case other:
@@ -172,19 +173,30 @@ class Reugin(Registry):
         head = request.method == "HEAD"
         try:
             match = self.router.match_http(path, request.method)
-            if match.handler is None:
-                if match.allowed:
-                    raise HTTPError(405, headers={"allow": ", ".join(sorted(match.allowed))})
+            if match.handler is not None:
+                request.path_params = match.params
+                request.body = await read_body(receive, self.max_request_body)
+                response = to_response(await match.handler(request, **match.params))
+            elif match.allowed:
+                raise HTTPError(405, headers={"allow": ", ".join(sorted(match.allowed))})
+            elif (location := self._without_slash(scope, path, request.method)) is not None:
+                response = redirect(location, 307)
+            else:
                 raise HTTPError(404)
-            request.path_params = match.params
-            request.body = await read_body(receive, self.max_request_body)
-            response = to_response(await match.handler(request, **match.params))
             response.start_message(None)  # header problems become a 500 page, not a broken response
         except ClientDisconnected:
             return
         except Exception as e:
             response = await self._error_response(request, e)
         await response.send(send, head=head, receive=receive)
+
+    def _without_slash(self, scope: Scope, path: str, method: str) -> str | None:
+        """For `/notes/` when only `/notes` has a route: where to send the browser instead."""
+        trimmed = path.rstrip("/")
+        if trimmed == path or not trimmed or self.router.match_http(trimmed, method).handler is None:
+            return None
+        query: str = scope.get("query_string", b"").decode("latin-1")
+        return scope.get("root_path", "") + trimmed + (f"?{query}" if query else "")
 
     async def _error_response(self, request: Request, exc: Exception) -> Response:
         if isinstance(exc, HTTPError):

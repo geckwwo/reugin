@@ -172,8 +172,6 @@ class RoutesCheckTest(unittest.TestCase):
             _ = ping.url
         Reugin().include(notes)
         self.assertEqual(ping.url, "/_reugin/rpc/ping")
-        with self.assertRaises(ValueError):
-            Reugin().include(notes)
 
     def test_rpc_names_are_app_wide(self) -> None:
         def group() -> Routes:
@@ -193,6 +191,34 @@ class RoutesCheckTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             app.include(group())
+
+
+class SharedGroupTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_group_in_two_apps(self) -> None:
+        """As when uvicorn's reloader runs main.py as __mp_main__ and then imports it as main: two apps,
+        one module-level group."""
+        notes = make_notes()
+        first, second = Reugin(), Reugin(rpc_path="/api")
+        first.include(notes)
+        second.include(notes)
+        save = first.rpcs["save"]
+        self.assertIs(second.rpcs["save"], save)
+        for count, (app, url) in enumerate(((first, "/_reugin/rpc/save"), (second, "/api/save")), start=1):
+            async with TestClient(app) as client:
+                self.assertIn(f'"{url}"', (await client.get("/notes")).text)
+                self.assertEqual((await client.post(url, json=["x"])).json(), {"ok": True, "result": count})
+        self.assertEqual(save.url, "/_reugin/rpc/save")  # outside a request: the first app
+
+
+class TrailingSlashTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_trailing_slash_redirects_to_the_route_without_it(self) -> None:
+        async with TestClient(make_app()) as client:
+            res = await client.get("/notes/?page=2")
+            self.assertEqual((res.status, res.header("location")), (307, "/notes?page=2"))
+            res = await client.post("/notes/hello/")
+            self.assertEqual((res.status, res.header("location")), (307, "/notes/hello"))
+            self.assertEqual((await client.get("/nothing/")).status, 404)
+            self.assertEqual((await client.get("/notes/hello")).status, 200)
 
 
 class MountLifespanTest(unittest.IsolatedAsyncioTestCase):
@@ -254,5 +280,5 @@ class GroupPathTest(unittest.IsolatedAsyncioTestCase):
         async with TestClient(app) as client:
             self.assertEqual((await client.get("/notes")).text, "notes")
             self.assertEqual((await client.post("/notes")).text, "added")
-            self.assertEqual((await client.get("/notes/")).status, 404)
+            self.assertEqual((await client.get("/notes/")).header("location"), "/notes")
             self.assertEqual((await client.get("/")).text, "home")

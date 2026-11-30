@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- A route group with RPC functions can be included in more than one app. It used to fail with "the RPC function ... already belongs to another app", which `python main.py` running `uvicorn.run("main:app", reload=True)` triggers: the reloader's process loads `main.py` twice, as `__mp_main__` and as `main`. A page's RPC calls go to the app serving the page.
+- A path with a trailing slash that has no route of its own redirects (307) to the path without it, keeping the query string: `/dict/` goes to a group's `/dict`. Before, it was a 404.
+
 ## 0.3.2
 
 - In a route group, `"/"` is the group's own path: with `Routes(prefix="/tasks")`, `@tasks.get("/")` serves `/tasks`. It used to serve `/tasks/`, so a link to `/tasks` got a 404.

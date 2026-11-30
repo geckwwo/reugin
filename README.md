@@ -65,7 +65,7 @@ Register handlers with `@app.get`, `.post`, `.put`, `.patch` and `.delete`, or `
 | `{id:int}` | digits, as an `int` |
 | `{rest:path}` | one or more segments, without `..` |
 
-When several routes match, the more specific one wins: `/notes/new` before `/notes/{id:int}` before `/notes/{name}`. A path with routes for other methods answers 405, and GET routes answer HEAD too.
+When several routes match, the more specific one wins: `/notes/new` before `/notes/{id:int}` before `/notes/{name}`. A path with routes for other methods answers 405, and GET routes answer HEAD too. A path with a trailing slash that has no route of its own, such as `/notes/`, redirects to the path without it.
 
 A handler gets a `Request` with `method`, `path`, `query`, `headers`, `cookies`, `body` and `path_params`, and these readers: `json()`, `form()` and `multipart()`. It returns one of:
 
@@ -105,7 +105,7 @@ app = reugin.Reugin()
 app.include(tasks)
 ```
 
-In a group, `"/"` is the prefix itself, without a trailing slash. A group has the same decorators as an app: routes, `@websocket`, `@rpc`, `@on_startup`, `@on_shutdown` and `static()`. Error pages and `mount()` belong to the app. Included routes join the app's one table, so the most specific route wins across groups, and the app's error pages and `app.state` apply to them. RPC names are app-wide.
+In a group, `"/"` is the prefix itself, without a trailing slash. A group has the same decorators as an app: routes, `@websocket`, `@rpc`, `@on_startup`, `@on_shutdown` and `static()`. Error pages and `mount()` belong to the app. Included routes join the app's one table, so the most specific route wins across groups, and the app's error pages and `app.state` apply to them. RPC names are app-wide. A group can be included in more than one app, as happens when `python main.py` starts uvicorn with `reload=True` and `main.py` gets imported twice.
 
 ## Error pages
 
