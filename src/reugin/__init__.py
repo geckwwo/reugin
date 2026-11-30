@@ -8,7 +8,7 @@ from .response import FileResponse, HTMLResponse, JSONResponse, Response, Stream
 from .routes import Routes
 from .rpc import RPCFunction
 from .static import StaticFiles
-from .unjustpython import JSFunction, jsdef
+from .unjustpython import JSFunction, jsdef, py
 from .websocket import WebSocket, WebSocketClosed
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "__version__",
     "browser",
     "jsdef",
+    "py",
     "redirect",
     "rhtml",
     "unjustpython",

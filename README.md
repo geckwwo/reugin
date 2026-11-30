@@ -140,6 +140,7 @@ Text and attribute values are escaped; `h.raw(markup)` isn't. The text of `h.scr
 
 - Use a function as an attribute (`onclick=save`) or call it with arguments (`onclick=remove(note.id)`); the arguments are written as JSON. Attributes call it as `window.save()`, so a function named `submit` or `open` doesn't clash with the element's own methods.
 - Functions it calls, other `@jsdef` functions and `@app.rpc` functions, are added to the page with it.
+- Python values reach the JavaScript only through `py()`, which writes a value as JSON when the function is defined: `location.href = "/notes/" + py(note.id)`. Define the function where the value is known, such as inside the handler that renders the page. A name that refers to a Python value without `py()` fails when the function is defined, instead of becoming a JavaScript name that doesn't exist.
 - Browser names such as `document`, `window`, `alert` and `fetch` come from `reugin.browser`, so linters know them. `new(WebSocket, url)` is `new WebSocket(url)`.
 - `len(x)`, `print(...)`, `str(x)`, `int(x)`, `int(x, base)` and `float(x)` translate to their JavaScript counterparts; `range` works in a `for` loop.
 - It's a translation, not an emulation: JavaScript semantics apply. Lists have `push`, not `append`, and `+` on two lists joins them as text.

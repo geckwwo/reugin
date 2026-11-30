@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4
+
+- `reugin.py(value)`, inside a `@jsdef` function, writes a Python value into the JavaScript as JSON when the function is defined: `location.href = "/notes/" + py(note.id)`. It takes a name, an attribute or an item with a constant key, and refuses values that aren't JSON.
+- A `@jsdef` function that uses a Python value without `py()`, such as a variable of the handler around it, fails when it's defined and names the line. It used to become a JavaScript name that doesn't exist, which only failed in the browser.
+
 ## 0.3.3
 
 - A route group with RPC functions can be included in more than one app. It used to fail with "the RPC function ... already belongs to another app", which `python main.py` running `uvicorn.run("main:app", reload=True)` triggers: the reloader's process loads `main.py` twice, as `__mp_main__` and as `main`. A page's RPC calls go to the app serving the page.
