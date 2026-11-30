@@ -6,13 +6,15 @@ import tempfile
 import unittest
 from collections.abc import Callable
 
+import reugin
 import reugin.rhtml as h
-from reugin import HTTPError, JSFunction, Request, Reugin, jsdef
-from reugin.browser import Date, alert, document, event, new
+from reugin import HTTPError, JSFunction, Request, Reugin, jsdef, py
+from reugin import py as send
+from reugin.browser import Date, alert, document, event, location, new
 from reugin.rpc import takes_request
 from reugin.testing import TestClient
 from reugin.types import JSON
-from reugin.unjustpython import page_script, translate
+from reugin.unjustpython import UnsupportedSyntax, page_script, translate
 
 NODE = shutil.which("node")
 
@@ -441,3 +443,139 @@ class BrowserNamesTest(unittest.TestCase):
         self.assertEqual(document.body.style.path, "document.body.style")
         with self.assertRaises(RuntimeError):
             alert("hi")
+
+
+LIMIT = 3
+SETTINGS: dict[str, object] = {"title": "Notes </script><!--", "sizes": [1, 2.5], "on": True, "none": None}
+
+
+class Row:
+    id = 7
+
+
+def note_link(note_id: int, title: str) -> JSFunction[[]]:
+    """As in a route handler: a function made for one page, with that page's values."""
+
+    @jsdef
+    def link() -> str:
+        return "/notes/" + str(py(note_id)) + "?title=" + py(title)
+
+    return link
+
+
+class PythonValuesTest(unittest.TestCase):
+    def test_py_writes_the_value_as_json(self) -> None:
+        link = note_link(12, 'a "quoted" title')
+        self.assertIn("String((12))", link.code)
+        self.assertIn('("a \\"quoted\\" title")', link.code)
+
+    def test_attributes_items_and_other_spellings(self) -> None:
+        row = Row()
+
+        @jsdef
+        def values() -> list[object]:
+            return [py(row.id), py(SETTINGS["sizes"]), reugin.py(LIMIT), send(SETTINGS)]
+
+        self.assertIn('[(7), ([1, 2.5]), (3), ({"title": "Notes </script><!--"', values.code)
+        script = page_script([values])
+        self.assertNotIn("</script>", script)
+        self.assertNotIn("<!--", script)
+
+    def test_bare_python_values_are_refused(self) -> None:
+        word = "mysyq"
+        with self.assertRaisesRegex(TypeError, r"line \d+: word is a Python str, .* write py\(word\)"):
+
+            @jsdef
+            def go() -> None:
+                location.href = "/definition/" + word
+
+        with self.assertRaisesRegex(TypeError, "LIMIT is a Python int"):
+
+            @jsdef
+            def limit() -> int:
+                return LIMIT
+
+        def server_side() -> None:
+            pass
+
+        with self.assertRaisesRegex(TypeError, "server_side is a Python function"):
+
+            @jsdef
+            def call() -> None:
+                server_side()
+
+    def test_the_javascripts_own_names_shadow_python_ones(self) -> None:
+        @jsdef
+        def shadow(LIMIT: int) -> int:
+            return LIMIT
+
+        @jsdef
+        def loop() -> int:
+            total = 0
+            for word in [1, 2]:
+                total += word
+            return total + len([Row for Row in [1]])
+
+        self.assertEqual((shadow.name, loop.name), ("shadow", "loop"))
+
+    def test_py_mistakes(self) -> None:
+        with self.assertRaisesRegex(TypeError, "py\\(local\\): local is a variable of the JavaScript"):
+
+            @jsdef
+            def own() -> object:
+                local = 1
+                return py(local)
+
+        with self.assertRaisesRegex(TypeError, "py\\(nowhere\\): nowhere isn't defined"):
+
+            @jsdef
+            def missing() -> object:
+                return py(nowhere)  # noqa: F821  # pyright: ignore[reportUndefinedVariable, reportUnknownVariableType, reportUnknownArgumentType]
+
+        def send_value(when: object) -> JSFunction[[]]:
+            @jsdef
+            def not_json() -> object:
+                return py(when)
+
+            return not_json
+
+        for value, kind in ((Row(), "Row"), (float("nan"), "float"), ({1, 2}, "set")):
+            with self.subTest(kind), self.assertRaisesRegex(TypeError, f"py\\(when\\) is a {kind}, which isn't JSON"):
+                send_value(value)
+
+        with self.assertRaisesRegex(TypeError, "py\\(Row.name\\): Row has no attribute 'name'"):
+
+            @jsdef
+            def no_attribute() -> object:
+                return py(Row.name)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]
+
+        with self.assertRaises(UnsupportedSyntax):
+
+            @jsdef
+            def arithmetic() -> object:
+                return py(LIMIT + 1)
+
+        with self.assertRaises(UnsupportedSyntax):
+
+            @jsdef
+            def two() -> object:
+                return py(LIMIT, LIMIT)  # pyright: ignore[reportCallIssue, reportUnknownVariableType]
+
+        with self.assertRaises(UnsupportedSyntax):
+
+            @jsdef
+            def nothing() -> object:
+                return py()  # pyright: ignore[reportCallIssue, reportUnknownVariableType]
+
+        with self.assertRaisesRegex(TypeError, "py has to be called"):
+
+            @jsdef
+            def uncalled() -> object:
+                return py
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class PythonValuesBehaviourTest(unittest.TestCase):
+    def test_values_reach_the_browser(self) -> None:
+        link = note_link(5, "x</script>y")
+        self.assertEqual(run_js(page_script([link]), "link()"), "/notes/5?title=x</script>y")

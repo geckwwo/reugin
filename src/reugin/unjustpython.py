@@ -14,6 +14,15 @@ and a `fetch` for every `@app.rpc` function they call.
 
 It covers a small, readable subset of Python: calls, attributes, arithmetic, comparisons, `and`/`or`/`not`,
 `if`/`for`/`while`, f-strings, lists, dicts, list comprehensions, lambdas, `async def` and `await`.
+
+Python values only reach the JavaScript when you say so, with `py()`:
+
+    @app.get("/notes/{id:int}")
+    async def note(req, id: int):
+        @reugin.jsdef
+        async def remove():
+            await delete_note(py(id))
+            location.href = "/notes"
 """
 
 import ast
@@ -21,8 +30,8 @@ import inspect
 import json
 import textwrap
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Iterator
-from typing import Any, Never
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any, Never, cast
 
 BINARY_OPERATORS: dict[type[ast.operator], str] = {
     ast.Add: "+",
@@ -99,6 +108,19 @@ JS_RESERVED = frozenset(
         "yield",
     )
 )
+
+
+def py[T](value: T, /) -> T:
+    """Inside a `@jsdef` function, the Python value of a name, written into the JavaScript as JSON:
+    `location.href = "/notes/" + py(note_id)`. It takes the value when the function is defined, so define
+    the function where the value is known, such as in the handler that renders the page. It takes a name,
+    an attribute (`py(note.id)`) or an item with a constant key (`py(row["id"])`), and the value has to be
+    JSON: str, int, float, bool, None, or lists and dicts of them. Outside a `@jsdef` function it returns
+    `value`."""
+    return value
+
+
+_MISSING: Any = object()
 
 
 def check_js_name(name: str) -> str:
@@ -203,20 +225,62 @@ def local_names(definition: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]
     return [name for name in names if name not in params and name not in outer]
 
 
+def bound_names(definition: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """The names the JavaScript defines itself: parameters, assigned names, loop and comprehension variables,
+    nested functions, and names declared `global` or `nonlocal`, anywhere in the function."""
+    names: set[str] = set()
+    for node in ast.walk(definition):
+        match node:
+            case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store() | ast.Del()):
+                names.add(name)
+            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name):
+                names.add(name)
+            case ast.Global(names=declared) | ast.Nonlocal(names=declared):
+                names.update(declared)
+            case _:
+                pass
+    return names
+
+
+def python_scope(fn: Callable[..., object]) -> dict[str, object]:
+    """The Python names a function can see: its module's globals and the variables of the functions around
+    it. A variable that isn't assigned yet is left out."""
+    scope: dict[str, object] = dict(getattr(fn, "__globals__", {}))
+    code = getattr(fn, "__code__", None)
+    for name, cell in zip(getattr(code, "co_freevars", ()), getattr(fn, "__closure__", None) or (), strict=False):
+        try:
+            scope[name] = cell.cell_contents
+        except ValueError:
+            scope.pop(name, None)
+    return scope
+
+
 def _template_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
 
 
 class Translator:
-    def __init__(self, first_line: int = 1) -> None:
+    def __init__(
+        self, first_line: int = 1, scope: Mapping[str, object] | None = None, bound: Iterable[str] = ()
+    ) -> None:
         self.first_line = first_line
-        self.names: set[str] = set()
-        """Every name the code reads: the candidates for other functions it needs on the page."""
+        self.scope = scope
+        """The Python names around the function, for `py()`. None when translating bare source."""
+        self.bound = frozenset(bound)
+        """Names the JavaScript defines itself, which `py()` can't take."""
+        self.names: dict[str, ast.AST] = {}
+        """Every name the code reads, with where it's first read: the candidates for other functions it needs
+        on the page, and for Python values used without `py()`."""
+
+    def where(self, node: ast.AST) -> str:
+        line = getattr(node, "lineno", None)
+        return f"line {line + self.first_line - 1}: " if isinstance(line, int) else ""
 
     def unsupported(self, node: ast.AST, what: str | None = None) -> UnsupportedSyntax:
-        line = getattr(node, "lineno", None)
-        where = f"line {line + self.first_line - 1}: " if isinstance(line, int) else ""
-        return UnsupportedSyntax(f"UnjustPython, {where}{what or type(node).__name__} is not supported")
+        return UnsupportedSyntax(f"UnjustPython, {self.where(node)}{what or type(node).__name__} is not supported")
+
+    def misuse(self, node: ast.AST, message: str) -> TypeError:
+        return TypeError(f"UnjustPython, {self.where(node)}{message}")
 
     def js_name(self, name: str, node: ast.AST) -> str:
         if name in JS_RESERVED:
@@ -287,7 +351,7 @@ class Translator:
             case ast.Name(id=name) if name in PYTHON_ONLY:
                 raise self.unsupported(node, f"{name} other than called with one argument (range only in a for loop)")
             case ast.Name(id=name):
-                self.names.add(name)
+                self.names.setdefault(name, node)
                 return self.js_name(name, node)
             case ast.Constant(value=bool(value)):
                 return "true" if value else "false"
@@ -323,6 +387,10 @@ class Translator:
                 return f"parseInt({self.expression(value)}, {self.expression(base)})"
             case ast.Call(func=ast.Name(id=name), args=[value], keywords=[]) if name in BUILTINS:
                 return f"{BUILTINS[name]}({self.expression(value)})"
+            case ast.Call(func=func, args=args, keywords=keywords) if self.resolve(func) is py:
+                if len(args) != 1 or keywords or isinstance(args[0], ast.Starred):
+                    raise self.unsupported(node, "py() of anything but one value, such as py(word),")
+                return self.python_value(args[0])
             case ast.Call(func=func, args=args, keywords=[]):
                 return f"{self.expression(func)}({self.arguments(args)})"
             case ast.Await(value=value):
@@ -356,6 +424,56 @@ class Translator:
                 return f"{code}.map(({name}) => ({self.expression(element)}))"
             case _:
                 raise self.unsupported(node)
+
+    def resolve(self, node: ast.expr) -> object:
+        """The Python object a name or an attribute chain refers to, if it has one; for spotting `py`."""
+        match node:
+            case ast.Name(id=name) if self.scope is not None and name not in self.bound:
+                return self.scope.get(name, _MISSING)
+            case ast.Attribute(value=value, attr=attr):
+                base = self.resolve(value)
+                return _MISSING if base is _MISSING else getattr(base, attr, _MISSING)
+            case _:
+                return _MISSING
+
+    def python_value(self, node: ast.expr) -> str:
+        """`py(...)`: the value in Python, as JSON."""
+        source = ast.unparse(node)
+        value = self.python_object(node, source)
+        try:
+            text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError):
+            raise self.misuse(
+                node,
+                f"py({source}) is a {type(value).__name__}, which isn't JSON: "
+                "send str, int, float, bool, None, or lists and dicts of them",
+            ) from None
+        return f"({text})"
+
+    def python_object(self, node: ast.expr, source: str) -> object:
+        match node:
+            case ast.Name(id=name):
+                if name in self.bound:
+                    raise self.misuse(node, f"py({source}): {name} is a variable of the JavaScript, not of Python")
+                if self.scope is None or name not in self.scope:
+                    raise self.misuse(node, f"py({source}): {name} isn't defined where the function is")
+                return self.scope[name]
+            case ast.Attribute(value=value, attr=attr):
+                base = self.python_object(value, source)
+                try:
+                    return getattr(base, attr)
+                except AttributeError:
+                    raise self.misuse(node, f"py({source}): {ast.unparse(value)} has no attribute {attr!r}") from None
+            case ast.Subscript(value=value, slice=ast.Constant(value=key)):
+                base = cast(Any, self.python_object(value, source))
+                try:
+                    return base[key]
+                except (LookupError, TypeError):
+                    raise self.misuse(node, f"py({source}): there's no item {key!r}") from None
+            case _:
+                raise self.unsupported(
+                    node, "py() of anything but a name, an attribute or a constant index, such as py(note.id),"
+                )
 
     def range_loop(self, name: str, args: list[ast.expr], node: ast.For) -> str:
         """`for i in range(...)` as a counting loop. The end is evaluated on every step, as JavaScript does."""
@@ -422,9 +540,22 @@ class JSFunction[**P](JSObject):
                 pass
             case _:
                 raise ValueError(f"@jsdef: expected the source of one function, {fn.__name__}")
-        translator = Translator(first_line)
+        scope = python_scope(fn)
+        bound = bound_names(definition)
+        translator = Translator(first_line, scope, bound)
         self.code = translator.function(definition)
-        self.names = translator.names - {self.name}
+        self.names = set(translator.names) - {self.name}
+        for name, node in translator.names.items():
+            # Names Python doesn't know yet are browser globals, or functions defined further down.
+            if name in bound or name not in scope or isinstance(value := scope[name], JSObject | JSName):
+                continue
+            if value is py:
+                raise translator.misuse(node, "py has to be called with the value to send, as in py(word)")
+            raise translator.misuse(
+                node,
+                f"{name} is a Python {type(value).__name__}, which the browser doesn't have. To send its value "
+                f"as it is when the function is defined, write py({name}); or pass it as an argument",
+            )
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Any:
         """A JSCall. Typed as Any so that calls inside other `@jsdef` functions type-check too."""
@@ -437,7 +568,7 @@ class JSFunction[**P](JSObject):
 
     def js_dependencies(self) -> Iterator[JSObject]:
         # Looked up when the page renders, so a function can call one defined below it.
-        scope: dict[str, object] = {**getattr(self.fn, "__globals__", {}), **inspect.getclosurevars(self.fn).nonlocals}
+        scope = python_scope(self.fn)
         for name in sorted(self.names):
             if isinstance(value := scope.get(name), JSObject):
                 yield value
